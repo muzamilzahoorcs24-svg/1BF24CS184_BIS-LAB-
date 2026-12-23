@@ -1,0 +1,117 @@
+import random
+import math
+
+# ==========================================
+# 1. DEFINE THE PROBLEM (Cost Minimization)
+# ==========================================
+START = (0.0, 0.0)
+END = (10.0, 10.0)
+OBSTACLE_CENTER = (5.0, 5.0)
+OBSTACLE_RADIUS = 2.0
+NUM_WAYPOINTS = 5
+
+def hits_obstacle(p1, p2):
+    for i in range(11):
+        t = i / 10
+        x = p1[0] + t * (p2[0] - p1[0])
+        y = p1[1] + t * (p2[1] - p1[1])
+        if math.hypot(x - OBSTACLE_CENTER[0], y - OBSTACLE_CENTER[1]) < OBSTACLE_RADIUS:
+            return True
+    return False
+
+def calculate_cost(path):
+    total_dist = 0.0
+    crashed = False
+    full_path = [START] + path + [END]
+
+    for i in range(len(full_path) - 1):
+        p1, p2 = full_path[i], full_path[i+1]
+        total_dist += math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        if hits_obstacle(p1, p2):
+            crashed = True
+
+    return total_dist + 1000.0 if crashed else total_dist
+
+# ==========================================
+# 2. INITIALIZE GWO PARAMETERS
+# ==========================================
+NUM_WOLVES = 40
+ITERATIONS = 150
+
+# ==========================================
+# 3. CREATE INITIAL WOLF PACK
+# ==========================================
+pack = [
+    [(random.uniform(0, 10), random.uniform(0, 10)) for _ in range(NUM_WAYPOINTS)]
+    for _ in range(NUM_WOLVES)
+]
+
+alpha_pos, alpha_score = None, float('inf')
+beta_pos, beta_score = None, float('inf')
+delta_pos, delta_score = None, float('inf')
+
+# ==========================================
+# 4. ITERATION (Hunting & Encircling Loop)
+# ==========================================
+for gen in range(ITERATIONS):
+
+    # Step A: Evaluate fitness and update Alpha, Beta, Delta leaders
+    for wolf in pack:
+        cost = calculate_cost(wolf)
+
+        if cost < alpha_score:
+            delta_score, delta_pos = beta_score, beta_pos
+            beta_score, beta_pos = alpha_score, alpha_pos
+            alpha_score, alpha_pos = cost, [tuple(wp) for wp in wolf]
+        elif cost < beta_score:
+            delta_score, delta_pos = beta_score, beta_pos
+            beta_score, beta_pos = cost, [tuple(wp) for wp in wolf]
+        elif cost < delta_score:
+            delta_score, delta_pos = cost, [tuple(wp) for wp in wolf]
+
+    # Step B: Parameter 'a' decreases linearly from 2 to 0
+    a = 2.0 - gen * (2.0 / ITERATIONS)
+
+    # Step C: Update position of all wolves using Alpha, Beta, and Delta
+    new_pack = []
+    for wolf in pack:
+        new_wolf = []
+        for i in range(NUM_WAYPOINTS):
+            coords = []
+            for dim in range(2):  # 0 for X, 1 for Y
+                # Guidance from Alpha
+                A1 = 2 * a * random.random() - a
+                C1 = 2 * random.random()
+                D_alpha = abs(C1 * alpha_pos[i][dim] - wolf[i][dim])
+                X1 = alpha_pos[i][dim] - A1 * D_alpha
+
+                # Guidance from Beta
+                A2 = 2 * a * random.random() - a
+                C2 = 2 * random.random()
+                D_beta = abs(C2 * beta_pos[i][dim] - wolf[i][dim])
+                X2 = beta_pos[i][dim] - A2 * D_beta
+
+                # Guidance from Delta
+                A3 = 2 * a * random.random() - a
+                C3 = 2 * random.random()
+                D_delta = abs(C3 * delta_pos[i][dim] - wolf[i][dim])
+                X3 = delta_pos[i][dim] - A3 * D_delta
+
+                # Average position clamped within [0, 10] map bounds
+                updated_val = max(0.0, min(10.0, (X1 + X2 + X3) / 3.0))
+                coords.append(updated_val)
+
+            new_wolf.append((coords[0], coords[1]))
+        new_pack.append(new_wolf)
+
+    pack = new_pack
+
+# ==========================================
+# 5. OUTPUT THE BEST SOLUTION
+# ==========================================
+print("--- GREY WOLF OPTIMIZER OPTIMAL PATH ---")
+print(f"Total Distance: {alpha_score:.2f} units")
+print(f"Start Point: {START}")
+for i, wp in enumerate(alpha_pos, 1):
+    print(f" Waypoint {i}: ({wp[0]:.2f}, {wp[1]:.2f})")
+print(f"End Point: {END}")

@@ -1,0 +1,129 @@
+import random
+import math
+
+# ==========================================
+# 1. DEFINE THE PROBLEM (Cost Minimization)
+# ==========================================
+START = (0.0, 0.0)
+END = (10.0, 10.0)
+OBSTACLE_CENTER = (5.0, 5.0)
+OBSTACLE_RADIUS = 2.0
+NUM_WAYPOINTS = 5
+
+def hits_obstacle(p1, p2):
+    for i in range(11):
+        t = i / 10
+        x = p1[0] + t * (p2[0] - p1[0])
+        y = p1[1] + t * (p2[1] - p1[1])
+        if math.hypot(x - OBSTACLE_CENTER[0], y - OBSTACLE_CENTER[1]) < OBSTACLE_RADIUS:
+            return True
+    return False
+
+def calculate_cost(path):
+    total_dist = 0.0
+    crashed = False
+    full_path = [START] + path + [END]
+
+    for i in range(len(full_path) - 1):
+        p1, p2 = full_path[i], full_path[i+1]
+        total_dist += math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        if hits_obstacle(p1, p2):
+            crashed = True
+
+    return total_dist + 1000.0 if crashed else total_dist
+
+# ==========================================
+# 2. INITIALIZE CUCKOO SEARCH PARAMETERS
+# ==========================================
+NUM_NESTS = 40
+ITERATIONS = 150
+PA = 0.25         # Discovery/Abandonment probability (25%)
+ALPHA = 0.5       # Step size scaling factor for Lévy flights
+
+def levy_flight_step():
+    """Generates a Lévy-like step using Mantegna's algorithm."""
+    beta = 1.5
+    sigma = (math.gamma(1 + beta) * math.sin(math.pi * beta / 2) /
+            (math.gamma((1 + beta) / 2) * beta * (2 ** ((beta - 1) / 2)))) ** (1 / beta)
+    u = random.gauss(0, sigma)
+    v = random.gauss(0, 1)
+    step = u / (abs(v) ** (1 / beta))
+    return step
+
+# ==========================================
+# 3. CREATE INITIAL POPULATION OF NESTS
+# ==========================================
+def random_path():
+    return [(random.uniform(0, 10), random.uniform(0, 10)) for _ in range(NUM_WAYPOINTS)]
+
+nests = [random_path() for _ in range(NUM_NESTS)]
+costs = [calculate_cost(p) for p in nests]
+
+best_idx = costs.index(min(costs))
+best_path = list(nests[best_idx])
+best_cost = costs[best_idx]
+
+# ==========================================
+# 4. ITERATION (Cuckoo Search Loop)
+# ==========================================
+for _ in range(ITERATIONS):
+
+    # Step A: Generate a new solution via Lévy Flight from a random nest
+    cuckoo_idx = random.randint(0, NUM_NESTS - 1)
+    cuckoo_path = nests[cuckoo_idx]
+
+    new_path = []
+    for i in range(NUM_WAYPOINTS):
+        # Move slightly toward best_path scaled by Lévy flight step
+        step_x = ALPHA * levy_flight_step() * (cuckoo_path[i][0] - best_path[i][0])
+        step_y = ALPHA * levy_flight_step() * (cuckoo_path[i][1] - best_path[i][1])
+
+        # Add small fallback random walk if cuckoo_path == best_path
+        if step_x == 0 and step_y == 0:
+            step_x = ALPHA * levy_flight_step()
+            step_y = ALPHA * levy_flight_step()
+
+        nx = max(0.0, min(10.0, cuckoo_path[i][0] + step_x))
+        ny = max(0.0, min(10.0, cuckoo_path[i][1] + step_y))
+        new_path.append((nx, ny))
+
+    new_cost = calculate_cost(new_path)
+
+    # Step B: Choose a random host nest and replace if new egg is better
+    host_idx = random.randint(0, NUM_NESTS - 1)
+    if new_cost < costs[host_idx]:
+        nests[host_idx] = new_path
+        costs[host_idx] = new_cost
+
+    # Step C: Abandon worst fraction (Pa) of nests and build new ones
+    # Pair nests with costs and sort from best (lowest cost) to worst
+    paired = sorted(zip(costs, nests), key=lambda x: x[0])
+    num_keep = int(NUM_NESTS * (1 - PA))
+
+    kept_costs = [c for c, _ in paired[:num_keep]]
+    kept_nests = [n for _, n in paired[:num_keep]]
+
+    # Replace abandoned nests with fresh random paths
+    for _ in range(NUM_NESTS - num_keep):
+        fresh = random_path()
+        kept_nests.append(fresh)
+        kept_costs.append(calculate_cost(fresh))
+
+    nests = kept_nests
+    costs = kept_costs
+
+    # Step D: Update the overall best path
+    current_best_idx = costs.index(min(costs))
+    if costs[current_best_idx] < best_cost:
+        best_cost = costs[current_best_idx]
+        best_path = list(nests[current_best_idx])
+
+# ==========================================
+# 5. OUTPUT THE BEST SOLUTION
+# ==========================================
+print("--- CUCKOO SEARCH OPTIMAL PATH FOUND ---")
+print(f"Total Distance: {best_cost:.2f} units")
+print(f"Start Point: {START}")
+for i, wp in enumerate(best_path, 1):
+    print(f" Waypoint {i}: ({wp[0]:.2f}, {wp[1]:.2f})")
+print(f"End Point: {END}")

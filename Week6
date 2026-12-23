@@ -1,0 +1,123 @@
+import random
+import math
+from concurrent.futures import ThreadPoolExecutor
+
+# ==========================================
+# 1. DEFINE THE PROBLEM (Cost Minimization)
+# ==========================================
+START = (0.0, 0.0)
+END = (10.0, 10.0)
+OBSTACLE_CENTER = (5.0, 5.0)
+OBSTACLE_RADIUS = 2.0
+NUM_WAYPOINTS = 5
+
+def hits_obstacle(p1, p2):
+    for i in range(11):
+        t = i / 10
+        x = p1[0] + t * (p2[0] - p1[0])
+        y = p1[1] + t * (p2[1] - p1[1])
+        if math.hypot(x - OBSTACLE_CENTER[0], y - OBSTACLE_CENTER[1]) < OBSTACLE_RADIUS:
+            return True
+    return False
+
+def calculate_cost(path):
+    total_dist = 0.0
+    crashed = False
+    full_path = [START] + path + [END]
+
+    for i in range(len(full_path) - 1):
+        p1, p2 = full_path[i], full_path[i+1]
+        total_dist += math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        if hits_obstacle(p1, p2):
+            crashed = True
+
+    return total_dist + 1000.0 if crashed else total_dist
+
+# ==========================================
+# 2. INITIALIZE CELLULAR GRID PARAMETERS
+# ==========================================
+ROWS, COLS = 8, 8          # 64 cells arranged in a 2D toroidal grid
+ITERATIONS = 150
+MUTATION_RATE = 0.15
+
+# ==========================================
+# 3. CREATE INITIAL 2D POPULATION GRID
+# ==========================================
+def random_path():
+    return [(random.uniform(0, 10), random.uniform(0, 10)) for _ in range(NUM_WAYPOINTS)]
+
+# Each cell stores a tuple: (path, cost)
+grid = [
+    [(p := random_path(), calculate_cost(p)) for _ in range(COLS)]
+    for _ in range(ROWS)
+]
+
+# ==========================================
+# 4. PARALLEL CELL UPDATE FUNCTION
+# ==========================================
+def update_single_cell(args):
+    r, c, current_grid = args
+
+    # Step A: Von Neumann Neighborhood (Self + North, South, East, West with wrap-around)
+    neighbors = [
+        current_grid[r][c],
+        current_grid[(r - 1) % ROWS][c],  # North
+        current_grid[(r + 1) % ROWS][c],  # South
+        current_grid[r][(c - 1) % COLS],  # West
+        current_grid[r][(c + 1) % COLS],  # East
+    ]
+
+    # Step B: Local Selection (Pick the 2 best paths in this 5-cell neighborhood)
+    neighbors.sort(key=lambda item: item[1])
+    parent1 = neighbors[0][0]
+    parent2 = neighbors[1][0]
+
+    # Step C: Single-Point Crossover
+    split = random.randint(1, NUM_WAYPOINTS - 1)
+    child = parent1[:split] + parent2[split:]
+
+    # Mutation
+    mutated_child = []
+    for wp in child:
+        if random.random() < MUTATION_RATE:
+            nx = max(0.0, min(10.0, wp[0] + random.uniform(-1.0, 1.0)))
+            ny = max(0.0, min(10.0, wp[1] + random.uniform(-1.0, 1.0)))
+            mutated_child.append((nx, ny))
+        else:
+            mutated_child.append(wp)
+
+    child_cost = calculate_cost(mutated_child)
+
+    # Step D: Greedy Local Replacement (Keep better path)
+    if child_cost < current_grid[r][c][1]:
+        return (r, c, (mutated_child, child_cost))
+    return (r, c, current_grid[r][c])
+
+# ==========================================
+# 5. ITERATION (Synchronous Parallel Loop)
+# ==========================================
+with ThreadPoolExecutor() as executor:
+    for _ in range(ITERATIONS):
+        tasks = [(r, c, grid) for r in range(ROWS) for c in range(COLS)]
+        results = executor.map(update_single_cell, tasks)
+
+        next_grid = [[None for _ in range(COLS)] for _ in range(ROWS)]
+        for r, c, updated_cell in results:
+            next_grid[r][c] = updated_cell
+
+        grid = next_grid
+
+# ==========================================
+# 6. OUTPUT THE BEST SOLUTION
+# ==========================================
+best_path, best_cost = min(
+    (cell for row in grid for cell in row),
+    key=lambda item: item[1]
+)
+
+print("--- PARALLEL CELLULAR ALGORITHM OPTIMAL PATH ---")
+print(f"Total Distance: {best_cost:.2f} units")
+print(f"Start Point: {START}")
+for i, wp in enumerate(best_path, 1):
+    print(f" Waypoint {i}: ({wp[0]:.2f}, {wp[1]:.2f})")
+print(f"End Point: {END}")

@@ -1,0 +1,186 @@
+import random
+import math
+
+# ==========================================
+# 1. DEFINE THE PROBLEM & GEP ALPHABET
+# ==========================================
+START = (0.0, 0.0)
+END = (10.0, 10.0)
+OBSTACLE_CENTER = (5.0, 5.0)
+OBSTACLE_RADIUS = 2.0
+SAMPLE_X = [1.67, 3.33, 5.0, 6.67, 8.33]  # 5 intermediate X positions
+
+# Functions and their arity (number of arguments they take)
+FUNCTIONS = {
+    '+': (2, lambda a, b: a + b),
+    '-': (2, lambda a, b: a - b),
+    '*': (2, lambda a, b: a * b),
+    'sin': (1, lambda a: math.sin(a)),
+    'cos': (1, lambda a: math.cos(a)),
+}
+TERMINALS = ['x', 0.5, 1.0, 2.0, 3.0]
+ALL_SYMBOLS = list(FUNCTIONS.keys()) + TERMINALS
+
+# ==========================================
+# 2. INITIALIZE GEP PARAMETERS
+# ==========================================
+POP_SIZE = 60
+GENERATIONS = 150
+HEAD_LEN = 6
+# Tail length rule: t = h * (max_arity - 1) + 1 -> 6 * (2 - 1) + 1 = 7
+TAIL_LEN = 7
+GENE_LEN = HEAD_LEN + TAIL_LEN
+MUTATION_RATE = 0.15
+CROSSOVER_RATE = 0.70
+
+# ==========================================
+# 3. GENOTYPE-TO-PHENOTYPE DECODER
+# ==========================================
+def decode_and_eval(chromosome, x_val):
+    """Decodes the linear Karva string into an expression tree and evaluates at x_val."""
+    # Build tree level-by-level using a queue
+    class Node:
+        def __init__(self, val):
+            self.val = val
+            self.children = []
+
+    root = Node(chromosome[0])
+    queue = [root]
+    idx = 1
+
+    while queue and idx < len(chromosome):
+        current = queue.pop(0)
+        if current.val in FUNCTIONS:
+            arity = FUNCTIONS[current.val][0]
+            for _ in range(arity):
+                if idx < len(chromosome):
+                    child = Node(chromosome[idx])
+                    current.children.append(child)
+                    queue.append(child)
+                    idx += 1
+
+    # Recursively evaluate the built expression tree
+    def eval_node(node):
+        if node.val in FUNCTIONS:
+            arity, func = FUNCTIONS[node.val]
+            args = [eval_node(c) for c in node.children]
+            # Fallback if tree truncated (though tail length prevents this)
+            while len(args) < arity:
+                args.append(1.0)
+            return func(*args)
+        return x_val if node.val == 'x' else float(node.val)
+
+    def format_node(node):
+        if node.val in FUNCTIONS:
+            arity = FUNCTIONS[node.val][0]
+            args = [format_node(c) for c in node.children]
+            if arity == 2:
+                return f"({args[0]} {node.val} {args[1]})"
+            return f"{node.val}({args[0]})"
+        return str(node.val)
+
+    return eval_node(root), format_node(root)
+
+# ==========================================
+# 4. FITNESS / COST EVALUATION
+# ==========================================
+def hits_obstacle(p1, p2):
+    for i in range(11):
+        t = i / 10
+        x = p1[0] + t * (p2[0] - p1[0])
+        y = p1[1] + t * (p2[1] - p1[1])
+        if math.hypot(x - OBSTACLE_CENTER[0], y - OBSTACLE_CENTER[1]) < OBSTACLE_RADIUS:
+            return True
+    return False
+
+def evaluate_chromosome(chrom):
+    waypoints = []
+    out_of_bounds = False
+    formula_str = ""
+
+    for x in SAMPLE_X:
+        y, formula_str = decode_and_eval(chrom, x)
+        if y < 0.0 or y > 10.0 or math.isnan(y) or math.isinf(y):
+            out_of_bounds = True
+        waypoints.append((x, y))
+
+    if out_of_bounds:
+        return 2000.0, waypoints, formula_str
+
+    full_path = [START] + waypoints + [END]
+    total_dist = 0.0
+    crashed = False
+
+    for i in range(len(full_path) - 1):
+        p1, p2 = full_path[i], full_path[i+1]
+        total_dist += math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        if hits_obstacle(p1, p2):
+            crashed = True
+
+    cost = total_dist + 1000.0 if crashed else total_dist
+    return cost, waypoints, formula_str
+
+# ==========================================
+# 5. INITIALIZE POPULATION & EVOLUTION LOOP
+# ==========================================
+def create_chromosome():
+    head = [random.choice(ALL_SYMBOLS) for _ in range(HEAD_LEN)]
+    tail = [random.choice(TERMINALS) for _ in range(TAIL_LEN)]
+    return head + tail
+
+population = [create_chromosome() for _ in range(POP_SIZE)]
+best_chrom = None
+best_cost = float('inf')
+best_waypoints = None
+best_formula = ""
+
+for _ in range(GENERATIONS):
+    scored_pop = []
+    for chrom in population:
+        cost, wps, formula = evaluate_chromosome(chrom)
+        scored_pop.append((cost, chrom))
+        if cost < best_cost:
+            best_cost = cost
+            best_chrom = list(chrom)
+            best_waypoints = wps
+            best_formula = formula
+
+    scored_pop.sort(key=lambda item: item[0])
+    next_pop = [list(scored_pop[0][1])]  # Elitism
+
+    while len(next_pop) < POP_SIZE:
+        # Tournament Selection
+        p1 = min(random.sample(scored_pop, 3), key=lambda x: x[0])[1]
+        p2 = min(random.sample(scored_pop, 3), key=lambda x: x[0])[1]
+
+        # Single-Point Crossover
+        if random.random() < CROSSOVER_RATE:
+            pt = random.randint(1, GENE_LEN - 1)
+            c1 = p1[:pt] + p2[pt:]
+            c2 = p2[:pt] + p1[pt:]
+        else:
+            c1, c2 = list(p1), list(p2)
+
+        # Structure-Preserving Mutation
+        for child in (c1, c2):
+            for i in range(GENE_LEN):
+                if random.random() < MUTATION_RATE:
+                    if i < HEAD_LEN:
+                        child[i] = random.choice(ALL_SYMBOLS)
+                    else:
+                        child[i] = random.choice(TERMINALS)
+
+        next_pop.extend([c1, c2])
+
+    population = next_pop[:POP_SIZE]
+
+# ==========================================
+# 6. OUTPUT THE BEST SOLUTION
+# ==========================================
+print("--- GENE EXPRESSION PROGRAMMING OPTIMAL PATH ---")
+print(f"Evolved Trajectory Formula: y = {best_formula}")
+print(f"Total Distance: {best_cost:.2f} units")
+print(f"Start Point: {START}")
+for i, wp in enumerate(best_waypoints, 1):
+    print(f" Waypoint {i}: ({wp[0]:.2f}, {wp[1]:.2f})")
+print(f"End Point: {END}")
